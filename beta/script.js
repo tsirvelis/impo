@@ -67,6 +67,13 @@ const I18N = {
     labelsHint:
       "Kiekis imamas iš failo pavadinimo, pvz. „gėlės 20 vnt.jpg“ arba „rozes x50.jpg“. Jį galima pakeisti lentelėje.",
     labelFit: "Keičiant dydį",
+    labelOrder: "Dėliojimas",
+    orderStacks: "Krūvelėmis (kaip bilietai)",
+    orderSeq: "Iš eilės (mažiausiai lapų)",
+    orderSheets: "Kiekviena rūšis atskirame lape",
+    orderStacksHint: "Supjausčius lapų šūsnį, kiekvienoje krūvelėje bus tik vienos rūšies etiketės.",
+    orderSeqHint: "Etiketės dedamos viena po kitos – krūvelėse rūšys gali maišytis.",
+    orderSheetsHint: "Kiekviena rūšis spausdinama savo lapuose – lengva rūšiuoti, bet gali reikėti daugiau lapų.",
     fitContain: "Sutalpinti (išlaikyti proporcijas)",
     fitCover: "Užpildyti (apkirpti kraštus)",
     fitStretch: "Ištempti",
@@ -198,6 +205,13 @@ const I18N = {
     labelsHint:
       'The quantity is read from the file name, e.g. "flowers 20 pcs.jpg" or "roses x50.jpg". You can change it in the table.',
     labelFit: "When resizing",
+    labelOrder: "Arrangement",
+    orderStacks: "In stacks (like tickets)",
+    orderSeq: "One after another (fewest sheets)",
+    orderSheets: "Each design on its own sheet",
+    orderStacksHint: "After cutting the pile of sheets, every stack holds a single design.",
+    orderSeqHint: "Labels follow one another – designs may mix within stacks.",
+    orderSheetsHint: "Each design prints on its own sheets – easy to sort, may need more sheets.",
     fitContain: "Fit (keep proportions)",
     fitCover: "Fill (crop edges)",
     fitStretch: "Stretch",
@@ -625,6 +639,7 @@ async function triggerRenderEngine() {
     vdpFontColor: v("input-vdp-color"),
     labelQty,
     labelFit: v("label-fit"),
+    labelOrder: v("label-order"),
     labelFillSheet: c("label-fill-toggle"),
   };
 

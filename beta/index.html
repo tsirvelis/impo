@@ -209,6 +209,23 @@
                 </p>
                 <div id="label-table" class="label-table"></div>
                 <div class="select-group">
+                  <label class="dropdown-label" for="label-order" data-i18n="labelOrder">Dėliojimas</label>
+                  <select id="label-order">
+                    <option value="stacks" data-i18n="orderStacks">Krūvelėmis (kaip bilietai)</option>
+                    <option value="seq" data-i18n="orderSeq">Iš eilės (mažiausiai lapų)</option>
+                    <option value="sheets" data-i18n="orderSheets">Kiekviena rūšis atskirame lape</option>
+                  </select>
+                </div>
+                <p class="hint" data-show-if="label-order=stacks" data-i18n="orderStacksHint">
+                  Supjausčius lapų šūsnį, kiekvienoje krūvelėje bus tik vienos rūšies etiketės.
+                </p>
+                <p class="hint" data-show-if="label-order=seq" data-i18n="orderSeqHint">
+                  Etiketės dedamos viena po kitos – krūvelėse rūšys gali maišytis.
+                </p>
+                <p class="hint" data-show-if="label-order=sheets" data-i18n="orderSheetsHint">
+                  Kiekviena rūšis spausdinama savo lapuose – lengva rūšiuoti, bet gali reikėti daugiau lapų.
+                </p>
+                <div class="select-group">
                   <label class="dropdown-label" for="label-fit" data-i18n="labelFit">Keičiant dydį</label>
                   <select id="label-fit">
                     <option value="fit" data-i18n="fitContain">Sutalpinti (išlaikyti proporcijas)</option>

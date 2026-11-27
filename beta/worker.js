@@ -200,6 +200,52 @@ function parseQty(fileName) {
   return null;
 }
 
+// Lays label designs [{el, qty}] out on sheets of `slots` places.
+// Returns sheets as arrays of `slots` elements (or null) in reading order.
+//   seq    – one after another, fewest sheets;
+//   stacks – like numbered tickets: every place on the sheet is one stack
+//            after cutting, and each stack holds a single design;
+//   sheets – every design on its own sheet(s).
+// `fill` puts extra copies into places that would stay empty.
+function buildLabelSheets(designs, slots, order, fill) {
+  const total = designs.reduce((a, d) => a + d.qty, 0);
+  const sheets = [];
+  if (order === "stacks") {
+    // Fewest sheets (= stack height) such that every design gets whole stacks.
+    const need = (h) => designs.reduce((a, d) => a + Math.ceil(d.qty / h), 0);
+    let height = Math.max(1, Math.ceil(total / slots));
+    while (need(height) > slots) height++;
+    const stacks = [];
+    for (const d of designs) {
+      // Split a design evenly over its stacks (e.g. 20 → 10 + 10).
+      const n = Math.ceil(d.qty / height);
+      for (let j = 0; j < n; j++)
+        stacks.push({ el: d.el, count: Math.floor(d.qty / n) + (j < d.qty % n ? 1 : 0) });
+    }
+    if (fill) {
+      for (let k = 0; stacks.length < slots; k++) stacks.push({ el: designs[k % designs.length].el });
+      for (const st of stacks) st.count = height;
+    }
+    for (let sh = 0; sh < height; sh++)
+      sheets.push(
+        Array.from({ length: slots }, (_, k) => (stacks[k] && sh < stacks[k].count ? stacks[k].el : null)),
+      );
+  } else if (order === "sheets") {
+    for (const d of designs)
+      for (let start = 0; start < d.qty; start += slots)
+        sheets.push(
+          Array.from({ length: slots }, (_, k) => (start + k < d.qty || fill ? d.el : null)),
+        );
+  } else {
+    const flat = designs.flatMap((d) => Array(d.qty).fill(d.el));
+    const extra = fill ? (slots - (flat.length % slots)) % slots : 0;
+    for (let k = 0; k < extra; k++) flat.push(designs[k % designs.length].el);
+    for (let start = 0; start < flat.length; start += slots)
+      sheets.push(Array.from({ length: slots }, (_, k) => flat[start + k] || null));
+  }
+  return sheets;
+}
+
 // Maps a point (u, v) in artwork space to sheet space for a given rotation,
 // where (ox, oy) is the bottom-left corner of the rotated cell.
 function rotatePoint(rot, ox, oy, cellW, cellH, u, v) {
@@ -238,7 +284,9 @@ self.onmessage = async (e) => {
     let allElements = [];
     // Labels: one record per file (size, pixels, quantity) before expansion.
     const labelFiles = [];
-    let labelPool = [];
+    // Labels: one entry per design (file page) with its quantity.
+    const labelDesigns = [];
+    let labelTotal = 0;
     let labelExtra = 0;
     let artWMm = 0,
       artHMm = 0;
@@ -458,8 +506,9 @@ self.onmessage = async (e) => {
         const label = f.name.replace(/\.[^/.]+$/, "");
         const els = f.items.map((it) => ({ ...it, fit, label }));
         for (let q = 0; q < qty; q++) allElements.push(...els);
-        if (qty > 0) labelPool.push(els[0]);
+        if (qty > 0) for (const el of els) labelDesigns.push({ el, qty });
         total += qty * els.length;
+        labelTotal += qty * els.length;
         return { name: f.name, w: f.w, h: f.h, qty, found: parsed !== null, mismatch, dpi };
       });
       self.postMessage({ type: "labelInfo", files: rowsInfo, refW: ref.w, refH: ref.h, total });
@@ -802,12 +851,6 @@ self.onmessage = async (e) => {
       });
     } else {
       const duplex = duplexMode;
-      if (type === "labels" && params.labelFillSheet && labelPool.length) {
-        // Top up the last sheet with extra copies, taking designs in turn.
-        const slots = cols * rows;
-        labelExtra = (slots - (allElements.length % slots)) % slots;
-        for (let k = 0; k < labelExtra; k++) allElements.push(labelPool[k % labelPool.length]);
-      }
       const units = [];
       if (duplex) {
         for (let i = 0; i < allElements.length; i += 2)
@@ -818,12 +861,25 @@ self.onmessage = async (e) => {
 
       const slots = cols * rows;
       let sheets, pick;
-      if (type === "cutstack" || type === "perfect") {
+      if (type === "labels") {
+        const grid = buildLabelSheets(labelDesigns, slots, params.labelOrder, params.labelFillSheet);
+        labelExtra = grid.reduce((a, row) => a + row.filter(Boolean).length, 0) - labelTotal;
+        // Grid rows are in reading order (top row first); slot 0 is bottom-left.
+        units.length = 0;
+        grid.forEach((row, sh) =>
+          row.forEach((el, k) => {
+            const slot = (rows - 1 - Math.floor(k / cols)) * cols + (k % cols);
+            units[sh * slots + slot] = el ? { front: el, back: null } : null;
+          }),
+        );
+        sheets = grid.length;
+        pick = (sh, slot) => sh * slots + slot;
+      } else if (type === "cutstack" || type === "perfect") {
         // Column-major through the stack: each slot position holds a
         // consecutive run so the cut stacks come out in order.
         sheets = Math.ceil(units.length / slots);
         pick = (s, slot) => slot * sheets + s;
-      } else if (params.isNestingMode || type === "labels") {
+      } else if (params.isNestingMode) {
         sheets = Math.ceil(units.length / slots);
         pick = (s, slot) => s * slots + slot;
       } else {
@@ -846,6 +902,7 @@ self.onmessage = async (e) => {
             const idx = pick(s, r * cols + c);
             if (idx >= units.length) continue;
             const u = units[idx];
+            if (!u) continue;
             stampElement(
               front,
               u.front,
@@ -870,7 +927,9 @@ self.onmessage = async (e) => {
         if (type === "labels") {
           // What's on this sheet, so the cut stacks can be sorted.
           const counts = new Map();
-          for (let slot = 0; slot < slots; slot++) {
+          for (let k = 0; k < slots; k++) {
+            // Reading order (top row first), matching how the sheet looks.
+            const slot = (rows - 1 - Math.floor(k / cols)) * cols + (k % cols);
             const u = units[pick(s, slot)];
             if (u && u.front) counts.set(u.front.label, (counts.get(u.front.label) || 0) + 1);
           }
@@ -913,7 +972,7 @@ self.onmessage = async (e) => {
     if (type === "signatures")
       newFileName = `${baseName}_${sheetLabel}_Signatures_${params.sigSheets}sh_${perSheet}up_${suffixLabel}.pdf`;
     if (type === "labels")
-      newFileName = `${baseName}_${sheetLabel}_${labelPool.length}designs_${allElements.length}pcs_${cols}x${rows}${rotLabel}_${suffixLabel}.pdf`;
+      newFileName = `${baseName}_${sheetLabel}_${labelDesigns.length}designs_${labelTotal + labelExtra}pcs_${params.labelOrder || "seq"}_${cols}x${rows}${rotLabel}_${suffixLabel}.pdf`;
     if (type === "perfect")
       newFileName = `${baseName}_${sheetLabel}_PerfectBound_${cols}x${rows}${rotLabel}_CutStack_${suffixLabel}.pdf`;
 
