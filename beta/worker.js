@@ -143,6 +143,9 @@ const MESSAGES = {
     front: "Priekis",
     back: "Galas",
     sig: (a, b) => `Sąsiuvinis ${a}/${b}`,
+    labelsMismatch: (n, w, h) =>
+      `${n} fail. dydis skiriasi nuo daugumos (${w}×${h} mm). Įjunkite „Keisti dydį“ arba spauskite „Suvienodinti“.`,
+    labelsEmpty: "Visų etikečių kiekis lygus 0.",
   },
   en: {
     reading: "Reading files...",
@@ -163,6 +166,9 @@ const MESSAGES = {
     front: "Front",
     back: "Back",
     sig: (a, b) => `Signature ${a}/${b}`,
+    labelsMismatch: (n, w, h) =>
+      `${n} file(s) differ from the common size (${w}×${h} mm). Turn on "Resize" or press "Make equal".`,
+    labelsEmpty: "Every label quantity is 0.",
   },
 };
 
@@ -175,6 +181,23 @@ function winAnsiSafe(text) {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^ -~ -ÿ]/g, "?");
+}
+
+// Quantity written in a file name: "geles 20 vnt.jpg", "rozes_x50.jpg",
+// "50x tulpes.jpg", "kortele 100pcs.png". Sizes such as "100x50" are ignored.
+const NOT_LETTER = "(?![a-ząčęėįšųūž])";
+const QTY_PATTERNS = [
+  new RegExp(`(\\d+)\\s*(?:vnt|vienet\\w*|pcs|pc|egz|kom|kpl|szt|stk)\\.?${NOT_LETTER}`, "i"),
+  /(?<![\d.,])[x×]\s*(\d+)(?!\s*[\d.,x×]|\s*mm)/i,
+  /(?<![\d.,x×])(\d+)\s*[x×](?!\s*\d)/i,
+];
+function parseQty(fileName) {
+  const base = fileName.replace(/\.[^/.]+$/, "");
+  for (const re of QTY_PATTERNS) {
+    const m = base.match(re);
+    if (m) return parseInt(m[1], 10);
+  }
+  return null;
 }
 
 // Maps a point (u, v) in artwork space to sheet space for a given rotation,
@@ -213,6 +236,10 @@ self.onmessage = async (e) => {
     const slugFont = await newPdf.embedFont(PDFLib.StandardFonts.Helvetica);
 
     let allElements = [];
+    // Labels: one record per file (size, pixels, quantity) before expansion.
+    const labelFiles = [];
+    let labelPool = [];
+    let labelExtra = 0;
     let artWMm = 0,
       artHMm = 0;
     let originalWMm = 0,
@@ -227,10 +254,11 @@ self.onmessage = async (e) => {
     if (params.profileSelection.startsWith("perfect")) type = "perfect";
     if (params.profileSelection === "booklet") type = "booklet";
     if (params.profileSelection === "signatures") type = "signatures";
+    if (params.profileSelection.startsWith("labels")) type = "labels";
     // Saddle-stitch booklets and sewn signatures are both built from
     // folded 4-page spreads; a perfect-bound block is always two-sided.
     const isBooklet = type === "booklet" || type === "signatures";
-    const duplexMode = params.isDuplexMode || type === "perfect";
+    const duplexMode = type !== "labels" && (params.isDuplexMode || type === "perfect");
     if (params.profileSelection.endsWith("exact")) hasBleed = false;
 
     progress(M.reading, M.readingDetail(files.length), 5);
@@ -240,6 +268,7 @@ self.onmessage = async (e) => {
       const file = files[i];
       let currentWMm, currentHMm;
       let extractedItems = [];
+      let imgPx = null;
 
       if (file.type === "application/pdf") {
         const originalPdf = await PDFLib.PDFDocument.load(file.buffer);
@@ -301,6 +330,7 @@ self.onmessage = async (e) => {
         currentWMm = round1((img.width / dpi.x) * 25.4);
         currentHMm = round1((img.height / dpi.y) * 25.4);
         extractedItems = [{ type: "image", obj: img }];
+        imgPx = { w: img.width, h: img.height };
       }
 
       if (i === 0) {
@@ -333,6 +363,7 @@ self.onmessage = async (e) => {
           }
         }
       } else if (
+        type !== "labels" &&
         !params.forceScale &&
         !params.vdpActive &&
         (Math.abs(currentWMm - artWMm) > 1.5 ||
@@ -360,6 +391,8 @@ self.onmessage = async (e) => {
           }
         }
         break;
+      } else if (type === "labels") {
+        labelFiles.push({ name: file.name, w: currentWMm, h: currentHMm, items: extractedItems, px: imgPx });
       } else {
         allElements.push(...extractedItems);
       }
@@ -368,6 +401,70 @@ self.onmessage = async (e) => {
         M.extractingDetail(allElements.length),
         5 + Math.round((i / files.length) * 15),
       );
+    }
+
+    if (type === "labels") {
+      // The size most files share is the reference; the rest get flagged.
+      const near = (a, b) => Math.abs(a.w - b.w) <= 1 && Math.abs(a.h - b.h) <= 1;
+      let ref = labelFiles[0],
+        refCount = 0;
+      for (const f of labelFiles) {
+        const n = labelFiles.filter((g) => near(f, g)).length;
+        if (n > refCount) {
+          ref = f;
+          refCount = n;
+        }
+      }
+      if (!params.forceScale) {
+        artWMm = ref.w;
+        artHMm = ref.h;
+      }
+      originalWMm = ref.w;
+      originalHMm = ref.h;
+
+      const fitMode = params.labelFit || "fit";
+      const overrides = params.labelQty || {};
+      let mismatches = 0,
+        total = 0;
+      const rowsInfo = labelFiles.map((f) => {
+        const parsed = parseQty(f.name);
+        const o = overrides[f.name];
+        const qty = Number.isFinite(o) ? Math.max(0, Math.floor(o)) : (parsed ?? 1);
+        const mismatch = !near(f, ref);
+        if (mismatch && !params.forceScale) mismatches++;
+
+        // Resized art keeps its proportions (fit / fill, centred in the
+        // cell) unless stretching was chosen.
+        let fit = null,
+          dw = artWMm,
+          dh = artHMm;
+        if (params.forceScale && fitMode !== "stretch") {
+          const sx = artWMm / f.w,
+            sy = artHMm / f.h;
+          const k = fitMode === "fill" ? Math.max(sx, sy) : Math.min(sx, sy);
+          dw = f.w * k;
+          dh = f.h * k;
+          fit = {
+            u: mmToPt((artWMm - dw) / 2),
+            v: mmToPt((artHMm - dh) / 2),
+            w: mmToPt(dw),
+            h: mmToPt(dh),
+          };
+        }
+        const dpi = f.px
+          ? Math.round(Math.min(f.px.w / (dw / 25.4), f.px.h / (dh / 25.4)))
+          : null;
+
+        const label = f.name.replace(/\.[^/.]+$/, "");
+        const els = f.items.map((it) => ({ ...it, fit, label }));
+        for (let q = 0; q < qty; q++) allElements.push(...els);
+        if (qty > 0) labelPool.push(els[0]);
+        total += qty * els.length;
+        return { name: f.name, w: f.w, h: f.h, qty, found: parsed !== null, mismatch, dpi };
+      });
+      self.postMessage({ type: "labelInfo", files: rowsInfo, refW: ref.w, refH: ref.h, total });
+      if (mismatches) throw new Error(M.labelsMismatch(mismatches, ref.w, ref.h));
+      if (allElements.length === 0) throw new Error(M.labelsEmpty);
     }
 
     self.postMessage({
@@ -501,16 +598,26 @@ self.onmessage = async (e) => {
       if (!element) return;
       const cellW = rot % 180 ? drawH : drawW;
       const cellH = rot % 180 ? drawW : drawH;
-      const o = rotatePoint(rot, x, y, cellW, cellH, 0, 0);
+      const fit = element.fit;
+      const o = rotatePoint(rot, x, y, cellW, cellH, fit ? fit.u : 0, fit ? fit.v : 0);
       const opts = {
         x: o.x,
         y: o.y,
-        width: drawW,
-        height: drawH,
+        width: fit ? fit.w : drawW,
+        height: fit ? fit.h : drawH,
         rotate: PDFLib.degrees(rot),
       };
+      // Resized art that overflows its cell ("fill") is clipped to the cell.
+      if (fit)
+        page.pushOperators(
+          PDFLib.pushGraphicsState(),
+          PDFLib.rectangle(x, y, cellW, cellH),
+          PDFLib.clip(),
+          PDFLib.endPath(),
+        );
       if (element.type === "page") page.drawPage(element.obj, opts);
       else if (element.type === "image") page.drawImage(element.obj, opts);
+      if (fit) page.pushOperators(PDFLib.popGraphicsState());
 
       if (element.vdpText) {
         const spots = [[params.vdpX, params.vdpY]];
@@ -587,7 +694,15 @@ self.onmessage = async (e) => {
         const text =
           `${baseName} · ${round1(cutWMm)}×${round1(cutHMm)} mm · ${cols}×${rows}` +
           ` · ${sheetNo}/${sheetTotal}${extra ? " · " + extra : ""}${side}`;
-        page.drawText(winAnsiSafe(text), {
+        // Keep the slug within the grid width (label lists can get long).
+        let slug = winAnsiSafe(text);
+        const maxW = Math.max(gridTotalW, mmToPt(80));
+        if (slugFont.widthOfTextAtSize(slug, 4) > maxW) {
+          while (slug.length > 10 && slugFont.widthOfTextAtSize(slug + "...", 4) > maxW)
+            slug = slug.slice(0, -1);
+          slug += "...";
+        }
+        page.drawText(slug, {
           x: startX,
           // Above the crop marks so the text never runs through them.
           y:
@@ -603,7 +718,11 @@ self.onmessage = async (e) => {
     };
 
     const baseName =
-      files.length > 1 ? "GangRun_Batch" : files[0].name.replace(/\.[^/.]+$/, "");
+      type === "labels"
+        ? "Labels"
+        : files.length > 1
+          ? "GangRun_Batch"
+          : files[0].name.replace(/\.[^/.]+$/, "");
 
     // --- PHASE 3: PLACE ITEMS ON SHEETS ---
     const reportProgress = (current, total) =>
@@ -683,6 +802,12 @@ self.onmessage = async (e) => {
       });
     } else {
       const duplex = duplexMode;
+      if (type === "labels" && params.labelFillSheet && labelPool.length) {
+        // Top up the last sheet with extra copies, taking designs in turn.
+        const slots = cols * rows;
+        labelExtra = (slots - (allElements.length % slots)) % slots;
+        for (let k = 0; k < labelExtra; k++) allElements.push(labelPool[k % labelPool.length]);
+      }
       const units = [];
       if (duplex) {
         for (let i = 0; i < allElements.length; i += 2)
@@ -698,7 +823,7 @@ self.onmessage = async (e) => {
         // consecutive run so the cut stacks come out in order.
         sheets = Math.ceil(units.length / slots);
         pick = (s, slot) => slot * sheets + s;
-      } else if (params.isNestingMode) {
+      } else if (params.isNestingMode || type === "labels") {
         sheets = Math.ceil(units.length / slots);
         pick = (s, slot) => s * slots + slot;
       } else {
@@ -741,7 +866,17 @@ self.onmessage = async (e) => {
             }
           }
         }
-        drawCropMarksAndSlug(front, false, s + 1, sheets);
+        let extra = "";
+        if (type === "labels") {
+          // What's on this sheet, so the cut stacks can be sorted.
+          const counts = new Map();
+          for (let slot = 0; slot < slots; slot++) {
+            const u = units[pick(s, slot)];
+            if (u && u.front) counts.set(u.front.label, (counts.get(u.front.label) || 0) + 1);
+          }
+          extra = [...counts].map(([n, k]) => `${n} ×${k}`).join(", ");
+        }
+        drawCropMarksAndSlug(front, false, s + 1, sheets, extra);
         if (back) drawCropMarksAndSlug(back, true, s + 1, sheets);
       }
     }
@@ -758,6 +893,7 @@ self.onmessage = async (e) => {
       sheetW: useLandscape ? sheetLongMm : sheetShortMm,
       sheetH: useLandscape ? sheetShortMm : sheetLongMm,
       rotated,
+      extra: labelExtra,
       usage: Math.round((usedArea / (sheetLongMm * sheetShortMm)) * 100),
       bleed: outerBleed,
     });
@@ -776,6 +912,8 @@ self.onmessage = async (e) => {
       newFileName = `${baseName}_${sheetLabel}_Booklet_${perSheet}up_${suffixLabel}.pdf`;
     if (type === "signatures")
       newFileName = `${baseName}_${sheetLabel}_Signatures_${params.sigSheets}sh_${perSheet}up_${suffixLabel}.pdf`;
+    if (type === "labels")
+      newFileName = `${baseName}_${sheetLabel}_${labelPool.length}designs_${allElements.length}pcs_${cols}x${rows}${rotLabel}_${suffixLabel}.pdf`;
     if (type === "perfect")
       newFileName = `${baseName}_${sheetLabel}_PerfectBound_${cols}x${rows}${rotLabel}_CutStack_${suffixLabel}.pdf`;
 

@@ -934,3 +934,78 @@ h1 .badge {
     height: 260px;
   }
 }
+
+/* Labels: per-file table */
+.label-table:empty {
+  display: none;
+}
+.label-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  table-layout: fixed;
+}
+.label-table {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.label-table th {
+  position: sticky;
+  top: 0;
+  background: var(--field-bg);
+  backdrop-filter: blur(6px);
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 4px 4px;
+}
+.label-table th:nth-child(2) {
+  width: 58px;
+}
+.label-table th:nth-child(3) {
+  width: 32px;
+}
+.label-table th:nth-child(4) {
+  width: 50px;
+}
+.label-table td {
+  padding: 3px 3px;
+  border-top: 1px solid var(--card-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.label-table td.warn {
+  color: var(--accent-warn);
+  font-weight: 600;
+}
+.label-table .lf-qty {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+}
+.label-table .lf-qty.guess {
+  border-color: var(--accent-warn);
+}
+.label-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.btn-unify {
+  border: 1px solid var(--accent-warn);
+  background: transparent;
+  color: var(--accent-warn);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font: 600 0.76rem "Inter", sans-serif;
+  cursor: pointer;
+}
+.btn-unify:hover {
+  background: rgba(245, 158, 11, 0.12);
+}

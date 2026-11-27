@@ -172,6 +172,10 @@
                     <option value="signatures" data-i18n="pSignatures">Knyga – siuvami sąsiuviniai</option>
                     <option value="perfect-bleed" data-i18n="pPerfect">Knyga – klijuotas blokas (Cut &amp; Stack)</option>
                   </optgroup>
+                  <optgroup label="Etiketės ir lipdukai" data-i18n-label="grpLabels">
+                    <option value="labels-bleed" data-i18n="pLabelsBleed">Etiketės – kiekiai iš pavadinimų (su bleed)</option>
+                    <option value="labels-exact" data-i18n="pLabelsExact">Etiketės – kiekiai iš pavadinimų (be bleed)</option>
+                  </optgroup>
                 </select>
               </div>
 
@@ -197,6 +201,29 @@
                 <p class="hint" data-i18n="creepHint">
                   Creep – kiek kiekvienas vidinis lapas pastumiamas link nugarėlės. Paprastai ≈ popieriaus storis (pvz. 0,1 mm).
                 </p>
+              </div>
+
+              <div class="sub-panel" data-show-if="imposition-profile^=labels">
+                <p class="hint label-hint" data-i18n="labelsHint">
+                  Kiekis imamas iš failo pavadinimo, pvz. „gėlės 20 vnt.jpg“ arba „rozes x50.jpg“. Jį galima pakeisti lentelėje.
+                </p>
+                <div id="label-table" class="label-table"></div>
+                <div class="select-group">
+                  <label class="dropdown-label" for="label-fit" data-i18n="labelFit">Keičiant dydį</label>
+                  <select id="label-fit">
+                    <option value="fit" data-i18n="fitContain">Sutalpinti (išlaikyti proporcijas)</option>
+                    <option value="fill" data-i18n="fitCover">Užpildyti (apkirpti kraštus)</option>
+                    <option value="stretch" data-i18n="fitStretch">Ištempti</option>
+                  </select>
+                </div>
+                <div class="toggle-row">
+                  <span data-i18n="labelFill">Užpildyti tuščias vietas lape</span>
+                  <div class="mode-selector">
+                    <span class="mode-label active" data-i18n="off">Ne</span>
+                    <label class="switch"><input type="checkbox" id="label-fill-toggle" /><span class="slider"></span></label>
+                    <span class="mode-label" data-i18n="on">Taip</span>
+                  </div>
+                </div>
               </div>
 
               <p class="hint" data-show-if="imposition-profile=perfect-bleed" data-i18n="perfectHint">
@@ -257,7 +284,7 @@
           <details class="section" open>
             <summary data-i18n="secPrint">Spauda</summary>
             <div class="section-body">
-              <div class="toggle-row" data-hide-if="imposition-profile=booklet|imposition-profile=signatures|imposition-profile=perfect-bleed">
+              <div class="toggle-row" data-hide-if="imposition-profile=booklet|imposition-profile=signatures|imposition-profile=perfect-bleed|imposition-profile^=labels">
                 <span data-i18n="gridMode">Užpildymas</span>
                 <div class="mode-selector">
                   <span id="label-clone" class="mode-label active" data-i18n="clone">Kartoti</span>
@@ -265,11 +292,11 @@
                   <span id="label-nest" class="mode-label" data-i18n="nest">Iš eilės</span>
                 </div>
               </div>
-              <p class="hint" data-hide-if="imposition-profile=booklet|imposition-profile=signatures|imposition-profile=perfect-bleed" data-i18n="gridHint">
+              <p class="hint" data-hide-if="imposition-profile=booklet|imposition-profile=signatures|imposition-profile=perfect-bleed|imposition-profile^=labels" data-i18n="gridHint">
                 Kartoti – kiekvienas puslapis užpildo visą lapą. Iš eilės – puslapiai dedami vienas po kito.
               </p>
 
-              <div class="toggle-row" data-hide-if="imposition-profile=booklet|imposition-profile=signatures|imposition-profile=perfect-bleed">
+              <div class="toggle-row" data-hide-if="imposition-profile=booklet|imposition-profile=signatures|imposition-profile=perfect-bleed|imposition-profile^=labels">
                 <span data-i18n="sides">Pusės</span>
                 <div class="mode-selector">
                   <span id="label-simplex" class="mode-label active" data-i18n="simplex">Vienpusė</span>

@@ -29,7 +29,7 @@ const I18N = {
     dropTitle: "Nutempkite failus čia",
     dropHint: "arba spustelėkite ir pasirinkite · PDF, JPG, PNG · galima keli failai",
     feat1: "Automatinis bleed ir TrimBox atpažinimas",
-    feat2: "Vizitinės, Cut & Stack su numeracija, brošiūros",
+    feat2: "Vizitinės, etiketės, Cut & Stack su numeracija, knygos",
     feat3: "Pasukimas 90°, kad tilptų daugiau",
     feat4: "Failai neišeina iš jūsų kompiuterio",
     srcSize: "Failo dydis",
@@ -61,6 +61,26 @@ const I18N = {
       "Creep – kiek kiekvienas vidinis lapas pastumiamas link nugarėlės. Paprastai ≈ popieriaus storis (pvz. 0,1 mm).",
     perfectHint:
       "Puslapiai spausdinami dvipusiai iš eilės. Supjaustykite, sudėkite krūveles iš eilės – gausite knygos bloką klijavimui.",
+    grpLabels: "Etiketės ir lipdukai",
+    pLabelsBleed: "Etiketės – kiekiai iš pavadinimų (su bleed)",
+    pLabelsExact: "Etiketės – kiekiai iš pavadinimų (be bleed)",
+    labelsHint:
+      "Kiekis imamas iš failo pavadinimo, pvz. „gėlės 20 vnt.jpg“ arba „rozes x50.jpg“. Jį galima pakeisti lentelėje.",
+    labelFit: "Keičiant dydį",
+    fitContain: "Sutalpinti (išlaikyti proporcijas)",
+    fitCover: "Užpildyti (apkirpti kraštus)",
+    fitStretch: "Ištempti",
+    labelFill: "Užpildyti tuščias vietas lape",
+    colFile: "Failas",
+    colSize: "Dydis, mm",
+    colQty: "Vnt.",
+    qtyGuess: "Kiekio pavadinime nerasta – naudojamas 1",
+    sizeDiff: "Dydis skiriasi nuo daugumos",
+    lowDpi: "Maža raiška – spaudoje gali būti neryšku",
+    labelsTotal: (n, files) => `Iš viso: ${n} vnt. · ${files} failai`,
+    labelsExtra: (n) => ` (+${n} papildomos)`,
+    labelsUnify: (w, h) => `Suvienodinti iki ${w}×${h} mm`,
+    labelsUnified: (w, h) => `Visos etiketės bus ${w}×${h} mm`,
     sheetSize: "Spaudos lapas",
     custom: "Kitas dydis…",
     widthMm: "Plotis (mm)",
@@ -140,7 +160,7 @@ const I18N = {
     dropTitle: "Drag & drop files here",
     dropHint: "or click to choose · PDF, JPG, PNG · multiple files allowed",
     feat1: "Automatic bleed and TrimBox detection",
-    feat2: "Business cards, numbered cut & stack, booklets",
+    feat2: "Business cards, labels, numbered cut & stack, books",
     feat3: "90° rotation to fit more per sheet",
     feat4: "Your files never leave your computer",
     srcSize: "Source size",
@@ -172,6 +192,26 @@ const I18N = {
       "Creep – how far each inner sheet is shifted toward the spine. Usually ≈ paper thickness (e.g. 0.1 mm).",
     perfectHint:
       "Pages print two-sided in order. Cut, then put the stacks on top of each other in order to get a block ready for gluing.",
+    grpLabels: "Labels & stickers",
+    pLabelsBleed: "Labels – quantities from file names (bleed)",
+    pLabelsExact: "Labels – quantities from file names (no bleed)",
+    labelsHint:
+      'The quantity is read from the file name, e.g. "flowers 20 pcs.jpg" or "roses x50.jpg". You can change it in the table.',
+    labelFit: "When resizing",
+    fitContain: "Fit (keep proportions)",
+    fitCover: "Fill (crop edges)",
+    fitStretch: "Stretch",
+    labelFill: "Fill empty places on the sheet",
+    colFile: "File",
+    colSize: "Size, mm",
+    colQty: "Qty",
+    qtyGuess: "No quantity in the name – using 1",
+    sizeDiff: "Size differs from most files",
+    lowDpi: "Low resolution – may print blurry",
+    labelsTotal: (n, files) => `Total: ${n} pcs · ${files} files`,
+    labelsExtra: (n) => ` (+${n} extra)`,
+    labelsUnify: (w, h) => `Make all ${w}×${h} mm`,
+    labelsUnified: (w, h) => `All labels will be ${w}×${h} mm`,
     sheetSize: "Press sheet",
     custom: "Custom size…",
     widthMm: "Width (mm)",
@@ -515,6 +555,8 @@ settingsRoot.addEventListener("change", (e) => {
   if (e.target.id === "preset-select") return;
   if (e.target.id === "imposition-profile" && !e.target.value.startsWith("cutstack"))
     $("vdp-toggle").checked = false;
+  if (e.target.id === "imposition-profile" && e.target.value.startsWith("labels"))
+    $("duplex-toggle").checked = false;
   settingsChanged();
 });
 settingsRoot.addEventListener("input", (e) => {
@@ -581,6 +623,9 @@ async function triggerRenderEngine() {
     vdpFontSize: parseInt(v("slider-vdp-font")) || 12,
     vdpFontFamily: v("select-vdp-font"),
     vdpFontColor: v("input-vdp-color"),
+    labelQty,
+    labelFit: v("label-fit"),
+    labelFillSheet: c("label-fill-toggle"),
   };
 
   worker.postMessage(
@@ -588,6 +633,82 @@ async function triggerRenderEngine() {
     filePayload.map((f) => f.buffer),
   );
 }
+
+// --- LABELS: per-file quantities and size check ---
+// Quantities typed into the table, by file name (override the file name).
+let labelQty = {};
+let lastLabelInfo = null;
+let labelExtra = 0;
+let labelTableKey = "";
+const labelTable = $("label-table");
+
+function renderLabelTable() {
+  const info = lastLabelInfo;
+  if (!info) return;
+  // Rebuild only for a new file set / language so typing isn't interrupted.
+  const key = lang + "|" + info.files.map((f) => f.name).join("|");
+  if (key !== labelTableKey) {
+    labelTableKey = key;
+    labelTable.innerHTML =
+      `<table><thead><tr><th>${t("colFile")}</th><th>${t("colSize")}</th><th>DPI</th>` +
+      `<th>${t("colQty")}</th></tr></thead><tbody></tbody></table>` +
+      `<div class="label-summary"><span class="label-total"></span>` +
+      `<button type="button" class="btn-unify"></button></div>`;
+    const tbody = labelTable.querySelector("tbody");
+    for (const f of info.files) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        '<td class="lf-name"></td><td class="lf-size"></td><td class="lf-dpi"></td>' +
+        '<td><input type="number" min="0" step="1" class="num-input lf-qty" /></td>';
+      tr.querySelector(".lf-name").textContent = f.name;
+      tr.querySelector(".lf-name").title = f.name;
+      const input = tr.querySelector(".lf-qty");
+      input.value = f.qty;
+      input.dataset.name = f.name;
+      tbody.appendChild(tr);
+    }
+  }
+  const rows = labelTable.querySelectorAll("tbody tr");
+  info.files.forEach((f, i) => {
+    const tr = rows[i];
+    const size = tr.querySelector(".lf-size");
+    size.textContent = `${f.w}×${f.h}`;
+    size.classList.toggle("warn", f.mismatch);
+    size.title = f.mismatch ? t("sizeDiff") : "";
+    const dpi = tr.querySelector(".lf-dpi");
+    dpi.textContent = f.dpi ?? "–";
+    dpi.classList.toggle("warn", f.dpi !== null && f.dpi < 200);
+    dpi.title = f.dpi !== null && f.dpi < 200 ? t("lowDpi") : "";
+    const input = tr.querySelector(".lf-qty");
+    const guessed = !f.found && !(f.name in labelQty);
+    input.classList.toggle("guess", guessed);
+    input.title = guessed ? t("qtyGuess") : "";
+  });
+  labelTable.querySelector(".label-total").textContent =
+    t("labelsTotal", info.total, info.files.length) + (labelExtra ? t("labelsExtra", labelExtra) : "");
+  const unify = labelTable.querySelector(".btn-unify");
+  const anyDiff = info.files.some((f) => f.mismatch);
+  unify.hidden = !anyDiff || $("scale-toggle").checked;
+  unify.textContent = t("labelsUnify", info.refW, info.refH);
+}
+
+labelTable.addEventListener("change", (e) => {
+  if (!e.target.classList.contains("lf-qty")) return;
+  labelQty[e.target.dataset.name] = Math.max(0, parseInt(e.target.value, 10) || 0);
+  // The settings panel's change listener re-renders the layout.
+});
+labelTable.addEventListener("click", (e) => {
+  if (!e.target.classList.contains("btn-unify") || !lastLabelInfo) return;
+  const { refW, refH } = lastLabelInfo;
+  // Resize every label to the common size (file size incl. its bleed).
+  $("scale-toggle").checked = true;
+  $("scale-bleed-toggle").checked = true;
+  inputScaleW.value = refW;
+  inputScaleH.value = refH;
+  scaleRatio = refW / refH;
+  showToast(t("labelsUnified", refW, refH), "info");
+  settingsChanged();
+});
 
 // --- WORKER RESPONSES ---
 worker.onmessage = (e) => {
@@ -619,7 +740,17 @@ worker.onmessage = (e) => {
       inputScaleH.value = msg.h;
       scaleRatio = msg.w / msg.h;
     }
+  } else if (msg.type === "labelInfo") {
+    lastLabelInfo = msg;
+    renderLabelTable();
+    $("info-original-size").textContent = `${msg.refW} × ${msg.refH} mm`;
+    $("info-page-count").textContent = msg.total;
+    // Open the workspace even if the layout then fails (e.g. sizes differ),
+    // so the table and its "make equal" button can be seen.
+    if (!isWorkspaceOpen()) previewModal.classList.add("open");
   } else if (msg.type === "layout") {
+    labelExtra = msg.extra || 0;
+    renderLabelTable();
     $("info-per-sheet").textContent =
       `${msg.perSheet} (${msg.cols}×${msg.rows})` + (msg.rotated ? ` · ${t("rotated")}` : "");
     $("info-sheets").textContent = `${msg.sheets} · ${msg.sheetW}×${msg.sheetH}`;
@@ -651,6 +782,11 @@ function acceptFiles(fileList) {
     return;
   }
   currentFiles = files;
+  labelQty = {};
+  lastLabelInfo = null;
+  labelExtra = 0;
+  $("label-table").innerHTML = "";
+  labelTableKey = "";
   $("info-original-size").textContent = t("analyzing");
   $("info-page-count").textContent = "--";
   triggerRenderEngine();
